@@ -169,7 +169,11 @@ export class Imitation extends Game {
     this.channel?.send({ t: 'say', text: line });
     this.channel?.send({ t: 'typing', on: false });
     this.quiet = 0;
-    if (this.bot) this.queue(this.bot.reply(line));
+    if (this.bot) {
+      // Finish a line already being typed, then answer only the latest message.
+      this.script = this.script.slice(0, this.script[0]?.think <= 0 ? 1 : 0);
+      this.queue(this.bot.reply(line));
+    }
   }
 
   hear(line) { this.quiet = 0; this.sfx('message'); this.push('them', line); }

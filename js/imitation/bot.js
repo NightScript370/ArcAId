@@ -1,6 +1,6 @@
 // The built-in chat opponent: pattern matching, a persona, a short memory, and
 // a "disguise" level that makes it look more human as the player wins.
-import { chance, lerp, pick, rand } from '../core/util.js';
+import { chance, pick, rand } from '../core/util.js';
 
 const PERSONAS = [
   { name: 'Sam', place: 'Leeds', job: 'I stack shelves at night', food: 'Pizza', music: 'Mostly old Gorillaz', pet: 'A cat called Biscuit', weather: 'Raining again', did: 'I slept in and then did laundry', age: '24' },
@@ -56,11 +56,15 @@ function typo(s) {
 }
 
 export class Bot {
-  /** `disguise` runs from 0 (stiff, instant) to 1 (sloppy, human pace). */
+  /**
+   * `disguise` runs from 0 (stiff, perfect) to 1 (sloppy, slangy). It changes
+   * the writing only: the pace is human in every round.
+   */
   constructor(disguise) {
     this.disguise = disguise;
     this.me = pick(PERSONAS);
     this.used = new Set();
+    this.speed = rand(4, 6); // characters a second, about 50-70 words a minute
     this.lower = chance(disguise + 0.1);
     this.slangy = chance(disguise * 0.8);
   }
@@ -90,11 +94,10 @@ export class Bot {
 
   /** Turn lines into [{ think, type, text }], times in seconds. */
   pace(lines, heard = '') {
-    const d = this.disguise;
     return lines.map((text, i) => ({
       text,
-      think: i ? rand(0.2, 0.6) : lerp(0.3, 1.1, d) + heard.length * 0.025 * d + rand(0, 1.6) * d,
-      type: text.length * lerp(0.02, 0.105, d) * rand(0.8, 1.25) + 0.3,
+      think: i ? rand(0.3, 0.8) : rand(1, 3) + heard.length * 0.025, // longer messages take longer to read
+      type: text.length / this.speed,
     }));
   }
 
