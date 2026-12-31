@@ -12,6 +12,7 @@ import { Bot } from '../imitation/bot.js';
 import { QUESTIONS, assess, limits } from '../imitation/judge.js';
 
 const CHAT_SECONDS = 90, MAX_LEN = 120, QUESTIONS_PER_ROUND = 5;
+const ROOM_WAIT = 180000; // how long to hold a room code open for a friend
 /** The font covers ASCII only, so tidy typographic characters first. */
 const clean = (s) => String(s).slice(0, MAX_LEN).replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\u2026/g, '...').replace(/[^\x20-\x7e]/g, '?');
 
@@ -82,7 +83,7 @@ export class Imitation extends Game {
   submit(raw) {
     const value = clean(raw).trim();
     this.input.value = '';
-    if (this.phase === 'lobby') { this.room = value; this.search(); }
+    if (this.phase === 'lobby') { this.room = value.replace(/[^a-z0-9]/gi, ''); this.search(); }
     else if (this.phase === 'chat' && value) this.speak(value);
     else if (this.phase === 'exam' && value) this.answerExam(value);
   }
@@ -91,25 +92,33 @@ export class Imitation extends Game {
   /**
    * Both kinds of opponent go through the same wait. A human match is held
    * until a random minimum time, and the bot only steps in after a longer one,
-   * so the length of the wait gives nothing away.
+   * so the length of the wait gives nothing away. A room code only ever finds
+   * the friend: the bot never takes their place.
    */
   async search() {
     this.setPhase('search');
     this.note('Searching for an opponent...');
     const id = this.searchId = Symbol('search');
     const cancelled = () => this.disposed || this.searchId !== id;
-    const started = Date.now(), earliest = rand(5000, 11000);
-    const patience = this.seat ? Infinity : this.room ? 45000 : rand(11000, 19000);
+    const started = Date.now(), earliest = rand(5000, 14000);
+    const patience = this.seat ? Infinity : this.room ? ROOM_WAIT : rand(20000, 35000);
     const channel = await findPeer({ room: this.room, ms: patience, cancelled });
     if (cancelled()) { channel?.close(); return; }
     // If the network failed instantly, still take a believable time.
-    const wait = channel ? earliest - (Date.now() - started) : (this.room ? 9000 : patience) - (Date.now() - started);
+    const wait = channel ? earliest - (Date.now() - started) : (this.room ? 0 : patience) - (Date.now() - started);
     let gone = false;
     this.early = []; // anything they say before our curtain goes up
     channel?.listen((m) => this.early.push(m), () => { gone = true; });
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     if (cancelled()) { channel?.close(); return; }
-    this.startChat(gone ? null : channel);
+    if (this.room && (gone || !channel)) this.noShow();
+    else this.startChat(gone ? null : channel);
+  }
+
+  noShow() {
+    this.setPhase('noshow');
+    this.note("Your friend didn't show up. Press A to keep waiting, or Escape to go back.");
+    this.sfx('deny');
   }
 
   startChat(channel) {
@@ -286,6 +295,7 @@ export class Imitation extends Game {
         if (pressed.left || tap(30, 100, 120, 60)) this.vote('human');
         else if (pressed.right || tap(170, 100, 120, 60)) this.vote('ai');
         break;
+      case 'noshow': if (this.clock - this.since > 1 && (pressed.a || ptr.pressed)) this.search(); break;
       case 'reveal': if (this.clock - this.since > 1.2 && (pressed.a || ptr.pressed)) this.next(); break;
       case 'verdict':
         if (this.clock - this.since < 1 || !(pressed.a || ptr.pressed)) break;
@@ -315,7 +325,7 @@ export class Imitation extends Game {
     bevel(g, 90, 158, 140, 24, 'teal');
     text(g, 'FIND A MATCH', 160, 166, { align: 'center' });
     text(g, 'Friends: type the same code to meet up.', 160, 192, { align: 'center', color: '#6a8aa0' });
-    text(g, 'Chats go straight to a stranger. Stay anonymous!', 160, 204, { align: 'center', color: '#6a8aa0' });
+    text(g, 'Chats are not private. Stay anonymous!', 160, 204, { align: 'center', color: '#6a8aa0' });
     this.drawInput(g);
   }
 
@@ -324,8 +334,16 @@ export class Imitation extends Game {
     for (let i = 0; i < 3; i++) ring(g, 160, 100, (t * 22 + i * 18) % 54, ['#0c5c6c', '#18a0a0', '#58f0e0'][i]);
     g.drawImage(eye(), 128, 80);
     text(g, `SEARCHING${'.'.repeat(Math.floor(t * 2) % 4)}`, 118, 166, { color: '#d8fff4' });
-    text(g, this.seat ? 'AI SEAT: WAITING FOR A PLAYER' : tip(t), 160, 184, { align: 'center', color: '#6a8aa0' });
+    text(g, this.seat ? 'AI SEAT: WAITING FOR A PLAYER' : this.room ? 'WAITING UP TO 3 MINUTES FOR YOUR FRIEND' : tip(t), 160, 184, { align: 'center', color: '#6a8aa0' });
     text(g, `${Math.floor(t)}s`, 160, 202, { align: 'center', color: '#4a6a80' });
+  }
+
+  draw_noshow(g) {
+    g.drawImage(eye(), 128, 48);
+    text(g, 'NO SIGN OF THEM', 160, 100, { align: 'center', scale: 2, color: ['#ffd0a0', '#ff6a4d'] });
+    text(g, "Your friend didn't show up.", 160, 128, { align: 'center' });
+    text(g, 'Check that you both typed the same code.', 160, 142, { align: 'center', color: '#aac4d8' });
+    if (this.clock % 1 < 0.6) text(g, 'A: KEEP WAITING   ESC: BACK', 160, 180, { align: 'center', color: '#58f0e0' });
   }
 
   draw_chat(g) {

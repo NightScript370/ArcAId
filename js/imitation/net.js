@@ -6,12 +6,13 @@
 //    succeeds and waits; anyone told the name is taken calls that person.
 // 3. The two swap WebRTC offers through the broker, then talk directly. The
 //    lobby name is released so the next pair can meet.
+// 4. If their networks block a direct link, both move to the relay instead.
+import { openRelay } from './relay.js';
+
 const BROKER = 'wss://0.peerjs.com/peerjs';
 const LOBBY = 'arcaid-imitation-v1-';
-const ICE = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' },
-];
+const ICE = [{ urls: 'stun:stun.l.google.com:19302' }];
+const DIRECT_MS = 6000; // how long to try a direct link before using the relay
 const token = () => crypto.getRandomValues(new Uint32Array(2)).join('');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -70,28 +71,34 @@ async function describe(pc, desc) {
 const offerBody = (sdp, connectionId) => ({ sdp, type: 'data', connectionId, label: connectionId, reliable: true, serialization: 'json' });
 const answerBody = (sdp, connectionId) => ({ sdp, type: 'data', connectionId });
 
-async function opened(pc, dc) {
-  if (dc && (dc.readyState === 'open' || await waitFor(dc, 'open', 8000))) return new Channel(pc, dc);
+/** Use the direct link if it opens in time, otherwise meet on the relay. */
+async function connect(pc, incoming, id, side) {
+  const giveUp = Date.now() + DIRECT_MS;
+  const dc = await incoming;
+  if (dc && (dc.readyState === 'open' || await waitFor(dc, 'open', giveUp - Date.now()))) return new Channel(pc, dc);
   pc.close();
-  return null;
+  return openRelay(id, side);
 }
 
 async function answer(broker, { src, payload }) {
   const pc = new RTCPeerConnection({ iceServers: ICE });
-  const incoming = waitFor(pc, 'datachannel', 10000, (e) => e.channel);
+  const { connectionId } = payload;
   await pc.setRemoteDescription(payload.sdp);
-  broker.send({ type: 'ANSWER', dst: src, payload: answerBody(await describe(pc, await pc.createAnswer()), payload.connectionId) });
-  return opened(pc, await incoming);
+  const sdp = await describe(pc, await pc.createAnswer());
+  const incoming = waitFor(pc, 'datachannel', DIRECT_MS, (e) => e.channel);
+  broker.send({ type: 'ANSWER', dst: src, payload: answerBody(sdp, connectionId) });
+  broker.close(); // frees the lobby name for the next pair
+  return connect(pc, incoming, connectionId, 'host');
 }
 
 async function call(broker, lobby) {
   const pc = new RTCPeerConnection({ iceServers: ICE });
-  const dc = pc.createDataChannel('chat');
-  broker.send({ type: 'OFFER', dst: lobby, payload: offerBody(await describe(pc, await pc.createOffer()), `dc_${token()}`) });
+  const dc = pc.createDataChannel('chat'), connectionId = `dc_${token()}`;
+  broker.send({ type: 'OFFER', dst: lobby, payload: offerBody(await describe(pc, await pc.createOffer()), connectionId) });
   const reply = await waitFor(broker, 'msg', 7000, (e) => e.detail.type === 'ANSWER' && e.detail.payload);
   if (!reply) { pc.close(); return null; }
   await pc.setRemoteDescription(reply.sdp);
-  return opened(pc, dc);
+  return connect(pc, dc, connectionId, 'guest');
 }
 
 /**

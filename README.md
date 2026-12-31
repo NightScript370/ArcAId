@@ -34,7 +34,7 @@ Every path is relative, so it works under `/repo-name/` or on a custom domain.
 | `js/core/game.js` | Base class: scoring, rounds, lives, clock, HUD |
 | `js/core/` | Input, graphics, font, sound, music, particles, storage |
 | `js/games/` | One file per game; `index.js` is the line-up |
-| `js/imitation/` | Matchmaking (`net.js`), chat bot (`bot.js`), judge (`judge.js`) |
+| `js/imitation/` | Matchmaking (`net.js`), backup chat path (`relay.js`), chat bot (`bot.js`), judge (`judge.js`) |
 | `js/ui/` | The cabinet, the menus, the tile icons |
 | `tools/` | Headless checks, not used by the site |
 
@@ -46,8 +46,11 @@ same movement, collision and cooldown code as a person.
 
 - Two browsers meet through PeerJS's free public broker, then chat directly over
   WebRTC. Direct connections let the two browsers see each other's IP address.
-- If nobody turns up, the built-in bot takes the seat. It is pattern matching, not a
-  language model.
+- If a network blocks the direct link, both browsers move to EMQX's free public message
+  server (`js/imitation/relay.js`). Its operator could read those chats.
+- With a room code, the game waits up to 3 minutes for your friend and says so if they
+  don't show up. Without one, the built-in bot takes the seat after 20 to 35 seconds.
+  It is pattern matching, not a language model.
 - To let Claude play the AI, open the site with `?seat=ai` in a browser Claude can
   control and ask it to chat in the text box. That tab waits for players and is
   revealed as an AI. It needs no API key.
